@@ -37,8 +37,8 @@ export default function RegisterPage() {
     try {
       await apiClient("/auth/register", {
         method: "POST",
-        // everyone who signs up manages the dashboard; the backend saves "tenant" if no role is sent
-        body: JSON.stringify({ username: username.trim(), password, role: "landlord" }),
+        // new accounts are always tenants; a landlord can change the role in the dashboard
+        body: JSON.stringify({ username: username.trim(), password, role: "tenant" }),
       });
 
       setSuccess("Registered! Redirecting to login…");
