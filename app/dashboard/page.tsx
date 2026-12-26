@@ -359,6 +359,7 @@ export default function Dashboard() {
 
   const openCreate = () => {
     handleClose();
+    setRole("tenant"); // new users are tenants unless changed
     setFormMode("create");
   };
 
@@ -422,9 +423,16 @@ export default function Dashboard() {
     setFormMode("update");
   };
 
+  /** A room with a tenant is occupied, a room without one is available */
+  const pickRoomTenant = (userId: string) => {
+    setRoomUserId(userId);
+    setRoomStatus(userId ? "occupied" : "available");
+  };
+
   const submitRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!roomCode.trim()) return alert("Please enter a room code.");
+    if (roomStatus === "occupied" && !roomUserId) return alert("Please choose a tenant for an occupied room, or set it to Available.");
     const body = {
       room_code: roomCode.trim(),
       room_status: roomStatus,
@@ -490,9 +498,14 @@ export default function Dashboard() {
   const userNameOf = (id: number | null) =>
     id == null ? "—" : users.find((u) => u.id === id)?.username ?? `User #${id}`;
 
-  /** Rooms without a tenant are saved under a landlord or the logged-in account, so your own account only counts as the tenant of an occupied room */
+  /**
+   * room.id is required in the database, so an empty room is saved under a landlord or the
+   * logged-in account. Only an available room can be empty: an occupied one always has a tenant.
+   */
   const hasTenant = (r: Pick<Room, "id" | "room_status">) =>
-    r.id != null && (r.id !== getCurrentUser().id || r.room_status === "occupied") && !isLandlord(users.find((u) => u.id === r.id)?.role ?? "");
+    r.id != null &&
+    (r.room_status === "occupied" ||
+      (r.id !== getCurrentUser().id && !isLandlord(users.find((u) => u.id === r.id)?.role ?? "")));
   const roomTenantOf = (r: Pick<Room, "id" | "room_status">) => (hasTenant(r) ? userNameOf(r.id) : "—");
 
   /** Rooms that can get a new rental: available ones, and ones with a tenant but no rental yet */
@@ -553,8 +566,7 @@ export default function Dashboard() {
         <div className="absolute -right-10 top-40 h-24 w-24 rounded-full bg-[#FF922E] opacity-70" />
 
         <div className="relative px-6 py-7">
-          <p className="text-xl font-bold">Rental MS</p>
-          <p className="text-xs text-[#DCEBFA]">Lagramada</p>
+          <p className="text-xl font-bold">Rental Dashboard</p>
         </div>
 
         <nav className="relative flex-1 space-y-1 px-3">
@@ -721,7 +733,7 @@ export default function Dashboard() {
                         </select>
                       </Field>
                       <Field label="Tenant (User)">
-                        <select className={selectCls} value={roomUserId} onChange={(e) => setRoomUserId(e.target.value)}>
+                        <select className={selectCls} value={roomUserId} onChange={(e) => pickRoomTenant(e.target.value)}>
                           <option value="">— None —</option>
                           {users.map((u) => (
                             <option key={u.id} value={u.id}>
