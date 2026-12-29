@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { useAuthGuard } from "@/hooks/useAuthGuard";
-import { clearTokens, getCurrentUser } from "@/lib/auth";
+import { clearTokens, getCurrentUser, logout } from "@/lib/auth";
 import { CONFIG } from "@/lib/config";
 import { isLandlord } from "@/lib/role";
+import { kwh, pesoAmount, pesoRate, type ElectricityBill } from "@/lib/electricity";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,7 @@ import {
   Trash2,
   Eye,
   X,
+  Zap,
 } from "lucide-react";
 
 /* ======================================================
@@ -32,6 +34,7 @@ const ENDPOINTS = {
   users: "/users",
   rooms: "/room",
   rents: "/rent",
+  electricity: "/electricity",
 };
 
 /* ======================================================
@@ -60,7 +63,7 @@ interface Rent {
   created_at?: string;
 }
 
-type Tab = "overview" | "rooms" | "rents" | "users";
+type Tab = "overview" | "rooms" | "rents" | "electricity" | "users";
 type FormMode = "create" | "update" | "read" | null;
 
 /* ======================================================
@@ -251,7 +254,7 @@ const TableCard = ({
 
 export default function Dashboard() {
   const router = useRouter();
-  const { isChecking } = useAuthGuard({ requireAuth: true });
+  const { isChecking } = useAuthGuard({ requireAuth: true, role: "landlord" });
 
   const [tab, setTab] = useState<Tab>("overview");
   const [isLoading, setIsLoading] = useState(false);
@@ -259,6 +262,7 @@ export default function Dashboard() {
   const [users, setUsers] = useState<User[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [rents, setRents] = useState<Rent[]>([]);
+  const [bills, setBills] = useState<ElectricityBill[]>([]);
 
   // shared form state
   const [formMode, setFormMode] = useState<FormMode>(null);
@@ -279,6 +283,14 @@ export default function Dashboard() {
   const [rentRate, setRentRate] = useState("");
   const [rentUserId, setRentUserId] = useState("");
   const [rentDueDate, setRentDueDate] = useState("");
+
+  // electricity form
+  const [billRentalId, setBillRentalId] = useState("");
+  const [prevReading, setPrevReading] = useState("");
+  const [currReading, setCurrReading] = useState("");
+  const [kwhRate, setKwhRate] = useState("");
+  const [readingDate, setReadingDate] = useState("");
+
   const [loadError, setLoadError] = useState("");
 
   /* ---------------- API ---------------- */
@@ -318,15 +330,17 @@ export default function Dashboard() {
 
   const fetchAll = async () => {
     setIsLoading(true);
-    const [u, r, re] = await Promise.allSettled([
+    const [u, r, re, el] = await Promise.allSettled([
       request(ENDPOINTS.users),
       request(ENDPOINTS.rooms),
       request(ENDPOINTS.rents),
+      request(ENDPOINTS.electricity),
     ]);
     if (u.status === "fulfilled") setUsers(toList<User>(u.value));
     if (r.status === "fulfilled") setRooms(toList<Room>(r.value));
     if (re.status === "fulfilled") setRents(toList<Rent>(re.value));
-    const failed = [u, r, re].find((x) => x.status === "rejected");
+    if (el.status === "fulfilled") setBills(toList<ElectricityBill>(el.value));
+    const failed = [u, r, re, el].find((x) => x.status === "rejected");
     setLoadError(failed ? String(failed.reason?.message ?? "Please try again.") : "");
     setIsLoading(false);
   };
@@ -350,6 +364,11 @@ export default function Dashboard() {
     setRentRate("");
     setRentUserId("");
     setRentDueDate("");
+    setBillRentalId("");
+    setPrevReading("");
+    setCurrReading("");
+    setKwhRate("");
+    setReadingDate(toInputDate(new Date().toISOString()));
   };
 
   const switchTab = (t: Tab) => {
@@ -493,6 +512,54 @@ export default function Dashboard() {
     }
   };
 
+  /* ---------------- ELECTRICITY ---------------- */
+  /** Choosing a rental continues from its last reading and rate */
+  const pickBillRental = (rentalId: string) => {
+    setBillRentalId(rentalId);
+    if (formMode !== "create") return;
+    // bills are sorted newest first
+    const last = bills.find((b) => String(b.rental_id) === rentalId);
+    setPrevReading(last ? String(Number(last.current_reading)) : "");
+    setKwhRate(last ? String(Number(last.rate)) : "");
+  };
+
+  const openUpdateBill = (b: ElectricityBill) => {
+    handleClose();
+    setSelected(b);
+    setBillRentalId(String(b.rental_id));
+    setPrevReading(String(Number(b.previous_reading)));
+    setCurrReading(String(Number(b.current_reading)));
+    setKwhRate(String(Number(b.rate)));
+    setReadingDate(b.reading_date);
+    setFormMode("update");
+  };
+
+  const consumption = Number(currReading) - Number(prevReading);
+
+  const submitBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!billRentalId || prevReading === "" || currReading === "" || kwhRate === "" || !readingDate) {
+      return alert("Please complete all fields.");
+    }
+    if (consumption < 0) return alert("The current reading cannot be lower than the previous reading.");
+    const body = {
+      rental_id: Number(billRentalId),
+      previous_reading: Number(prevReading),
+      current_reading: Number(currReading),
+      rate: Number(kwhRate),
+      reading_date: readingDate,
+    };
+    try {
+      if (formMode === "create") await request(ENDPOINTS.electricity, "POST", body);
+      else await request(`${ENDPOINTS.electricity}/${selected.bill_id}`, "PUT", body);
+      alert(`Electricity bill ${formMode === "create" ? "created" : "updated"} successfully!`);
+      handleClose();
+      await fetchAll();
+    } catch (e: any) {
+      alert(`Unable to save electricity bill. ${e.message}`);
+    }
+  };
+
   /* ---------------- LOOKUPS ---------------- */
   const roomCodeOf = (id: number) => rooms.find((r) => r.room_id === id)?.room_code ?? `#${id}`;
   const userNameOf = (id: number | null) =>
@@ -525,11 +592,6 @@ export default function Dashboard() {
   const occupied = rooms.filter((r) => r.room_status === "occupied").length;
   const totalRent = rents.reduce((s, r) => s + Number(r.rate || 0), 0);
 
-  /* ---------------- LOGOUT ---------------- */
-  const handleLogout = () => {
-    clearTokens();
-    router.push(CONFIG.ROUTES.LOGIN);
-  };
 
   if (isChecking) {
     return (
@@ -543,6 +605,7 @@ export default function Dashboard() {
     { key: "overview", label: "Overview", icon: LayoutDashboard },
     { key: "rooms", label: "Rooms", icon: DoorOpen },
     { key: "rents", label: "Rentals", icon: Receipt },
+    { key: "electricity", label: "Electricity", icon: Zap },
     { key: "users", label: "Users", icon: UsersIcon },
   ];
 
@@ -550,6 +613,7 @@ export default function Dashboard() {
     overview: ["Dashboard", "Rental Management System overview"],
     rooms: ["Rooms", "Manage rooms and their availability"],
     rents: ["Rentals", "Manage rental records and rates"],
+    electricity: ["Electricity", "Record meter readings and electricity bills"],
     users: ["Users", "Manage system users"],
   };
 
@@ -586,7 +650,7 @@ export default function Dashboard() {
 
         <div className="relative p-4">
           <Button
-            onClick={handleLogout}
+            onClick={logout}
             className="w-full rounded-full bg-[#FF922E] text-white hover:bg-[#E87918]"
           >
             <LogOut size={16} /> Logout
@@ -604,7 +668,7 @@ export default function Dashboard() {
               <p className="mt-1 text-sm text-gray-500">{titles[tab][1]}</p>
             </div>
             <Button
-              onClick={handleLogout}
+              onClick={logout}
               className="rounded-full bg-red-50 text-red-600 hover:bg-red-100 md:hidden"
             >
               <LogOut size={16} />
@@ -884,6 +948,128 @@ export default function Dashboard() {
                         onRead={() => handleRead(ENDPOINTS.rents, r.rental_id)}
                         onUpdate={() => openUpdateRent(r)}
                         onDelete={() => handleDelete(ENDPOINTS.rents, r.rental_id, `Rental #${r.rental_id}`)}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </TableCard>
+            </>
+          )}
+
+          {/* ================= ELECTRICITY ================= */}
+          {tab === "electricity" && (
+            <>
+              {(formMode === "create" || formMode === "update") && (
+                <FormCard
+                  onClose={handleClose}
+                  title={formMode === "create" ? "Create Electricity Bill" : `Update Electricity Bill #${selected?.bill_id}`}
+                  subtitle="Enter the meter readings. Consumption and total are computed for you."
+                >
+                  <form onSubmit={submitBill}>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <Field label="Rental">
+                        <select className={selectCls} value={billRentalId} onChange={(e) => pickBillRental(e.target.value)}>
+                          <option value="">Select a rental…</option>
+                          {rents.map((r) => (
+                            <option key={r.rental_id} value={r.rental_id}>
+                              {roomCodeOf(r.room_id)} ({userNameOf(r.id)})
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Previous Reading (kWh)">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          placeholder="e.g. 1200"
+                          value={prevReading}
+                          onChange={(e) => setPrevReading(e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Current Reading (kWh)">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          placeholder="e.g. 1285"
+                          value={currReading}
+                          onChange={(e) => setCurrReading(e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Rate per kWh (₱)">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.0001"
+                          placeholder="e.g. 12.50"
+                          value={kwhRate}
+                          onChange={(e) => setKwhRate(e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Reading Date">
+                        <Input type="date" value={readingDate} onChange={(e) => setReadingDate(e.target.value)} />
+                      </Field>
+                    </div>
+                    {prevReading !== "" && currReading !== "" && (
+                      <p className={`mt-4 text-sm font-medium ${consumption < 0 ? "text-red-600" : "text-[#174A8B]"}`}>
+                        {consumption < 0
+                          ? "The current reading cannot be lower than the previous reading."
+                          : `Total consumption: ${kwh(consumption)} · Total: ${pesoAmount(consumption * Number(kwhRate))}`}
+                      </p>
+                    )}
+                    {rents.length === 0 && (
+                      <p className="mt-2 text-xs text-[#E87918]">No rentals yet. Create a rental first.</p>
+                    )}
+                    <FormActions onCancel={handleClose} submitLabel={formMode === "create" ? "Create Bill" : "Save Changes"} />
+                  </form>
+                </FormCard>
+              )}
+
+              {formMode === "read" && selected && (
+                <FormCard
+                  onClose={handleClose}
+                  title={`Electricity Bill Details (#${selected.bill_id})`}
+                  subtitle="Electricity information retrieved from the backend."
+                >
+                  <div className="grid grid-cols-1 gap-6 sm:grid-cols-4">
+                    <Detail label="Room" value={roomCodeOf(selected.room_id)} />
+                    <Detail label="Tenant" value={userNameOf(selected.id)} />
+                    <Detail label="Reading Date" value={fmtDate(selected.reading_date)} />
+                    <Detail label="Rate per kWh" value={pesoRate(selected.rate)} />
+                    <Detail label="Previous Reading" value={kwh(selected.previous_reading)} />
+                    <Detail label="Current Reading" value={kwh(selected.current_reading)} />
+                    <Detail label="Total Consumption" value={kwh(selected.consumption)} />
+                    <Detail label="Total Amount" value={pesoAmount(selected.amount)} />
+                  </div>
+                </FormCard>
+              )}
+
+              <TableCard
+                isLoading={isLoading}
+                onRefresh={fetchAll}
+                onCreate={openCreate}
+                title="Electricity Bills"
+                subtitle="Meter readings per rental, newest first."
+                createLabel="Create Bill"
+                head={["Room", "Tenant", "Reading Date", "Previous", "Current", "Consumption", "Rate", "Total", "Actions"]}
+                empty={bills.length === 0}
+              >
+                {bills.map((b) => (
+                  <tr key={b.bill_id} className="border-b border-[#DCEBFA] hover:bg-[#F4F8FD]">
+                    <td className="px-3 py-3 font-medium">{roomCodeOf(b.room_id)}</td>
+                    <td className="px-3 py-3">{userNameOf(b.id)}</td>
+                    <td className="px-3 py-3 text-gray-500">{fmtDate(b.reading_date)}</td>
+                    <td className="px-3 py-3">{kwh(b.previous_reading)}</td>
+                    <td className="px-3 py-3">{kwh(b.current_reading)}</td>
+                    <td className="px-3 py-3 font-medium">{kwh(b.consumption)}</td>
+                    <td className="px-3 py-3">{pesoRate(b.rate)}</td>
+                    <td className="px-3 py-3 font-semibold text-[#174A8B]">{pesoAmount(b.amount)}</td>
+                    <td className="px-3 py-3">
+                      <RowActions
+                        onRead={() => handleRead(ENDPOINTS.electricity, b.bill_id)}
+                        onUpdate={() => openUpdateBill(b)}
+                        onDelete={() => handleDelete(ENDPOINTS.electricity, b.bill_id, `Electricity bill #${b.bill_id}`)}
                       />
                     </td>
                   </tr>

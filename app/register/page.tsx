@@ -4,16 +4,24 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
-import { apiClient } from "@/lib/api";
+import { apiClient, errorMessage } from "@/lib/api";
 import { CONFIG } from "@/lib/config";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { UserRound, LockKeyhole } from "lucide-react";
+import { UserRound, LockKeyhole, Building2, KeyRound } from "lucide-react";
+
+type Role = "landlord" | "tenant";
+
+const ROLES: { value: Role; label: string; desc: string; icon: typeof Building2 }[] = [
+  { value: "tenant", label: "Tenant", desc: "View my room & rent", icon: KeyRound },
+  { value: "landlord", label: "Landlord", desc: "Manage rooms & rentals", icon: Building2 },
+];
 
 export default function RegisterPage() {
   const router = useRouter();
   const { isChecking } = useAuthGuard({ requireAuth: false });
 
+  const [role, setRole] = useState<Role>("tenant");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -37,14 +45,13 @@ export default function RegisterPage() {
     try {
       await apiClient("/auth/register", {
         method: "POST",
-        // new accounts are always tenants; a landlord can change the role in the dashboard
-        body: JSON.stringify({ username: username.trim(), password, role: "tenant" }),
+        body: JSON.stringify({ username: username.trim(), password, role }),
       });
 
-      setSuccess("Registered! Redirecting to login…");
+      setSuccess(`Registered as ${role === "landlord" ? "Landlord" : "Tenant"}! Redirecting to login…`);
       setTimeout(() => router.push(CONFIG.ROUTES.LOGIN), 1200);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -79,6 +86,33 @@ export default function RegisterPage() {
             {success && (
               <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">{success}</div>
             )}
+
+            {/* ROLE PICKER */}
+            <div>
+              <p className="mb-3 text-sm font-medium text-[#174A8B]">Register as</p>
+              <div className="grid grid-cols-2 gap-3">
+                {ROLES.map(({ value, label, desc, icon: Icon }) => {
+                  const active = role === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setRole(value)}
+                      aria-pressed={active}
+                      className={`flex flex-col items-start rounded-2xl p-4 text-left transition ${
+                        active
+                          ? "bg-gradient-to-br from-[#3986CF] to-[#174A8B] text-white shadow-md"
+                          : "bg-white text-[#174A8B] ring-1 ring-[#DCEBFA] hover:ring-[#3986CF]"
+                      }`}
+                    >
+                      <Icon size={22} className={active ? "text-[#FFB366]" : "text-[#FF922E]"} />
+                      <span className="mt-2 text-sm font-bold">{label}</span>
+                      <span className={`text-xs ${active ? "text-white/80" : "text-gray-400"}`}>{desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* USERNAME */}
             <div className="relative">

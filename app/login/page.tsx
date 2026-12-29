@@ -3,9 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useAuthGuard } from "@/hooks/useAuthGuard";
-import { apiClient } from "@/lib/api";
+import { apiClient, errorMessage } from "@/lib/api";
 import { setTokens } from "@/lib/auth";
 import { CONFIG } from "@/lib/config";
+import { getRole, homeForRole } from "@/lib/role";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UserRound, LockKeyhole } from "lucide-react";
@@ -33,15 +34,18 @@ export default function LoginPage() {
     try {
       const data = await apiClient<LoginResponse>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: username.trim(), password }),
       });
 
+      const role = getRole(data.accessToken);
+      if (!role) throw new Error("The server did not send a role for this account.");
       setTokens(data.accessToken, data.refreshToken);
 
-      // full page load so the dashboard starts fresh with the new token
-      window.location.replace(CONFIG.ROUTES.DASHBOARD);
-    } catch (err: any) {
-      setError(err.message);
+      // landlord -> /dashboard, tenant -> /tenant
+      // full page load so the next page starts fresh with the new token
+      window.location.replace(homeForRole(role));
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

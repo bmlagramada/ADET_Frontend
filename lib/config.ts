@@ -12,6 +12,7 @@ export const CONFIG = {
     LOGIN: "/login",
     REGISTER: "/register",
     DASHBOARD: "/dashboard",
+    TENANT: "/tenant",
   },
 
   ENDPOINTS: {
@@ -20,5 +21,6 @@ export const CONFIG = {
     USERS: "/users",
     ROOMS: "/room",
     RENTS: "/rent",
+    ELECTRICITY: "/electricity",
   },
 } as const;

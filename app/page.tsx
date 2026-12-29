@@ -3,13 +3,14 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { CONFIG } from "@/lib/config";
+import { getRole, homeForRole } from "@/lib/role";
 
-/** "/" sends users to /login, or /dashboard when logged in. */
+/** "/" sends users to /login, or to /dashboard (admin) or /tenant when logged in. */
 export default function Home() {
   const router = useRouter();
   useEffect(() => {
     const token = localStorage.getItem(CONFIG.STORAGE_KEYS.ACCESS_TOKEN);
-    router.replace(token ? CONFIG.ROUTES.DASHBOARD : CONFIG.ROUTES.LOGIN);
+    router.replace(token ? homeForRole(getRole()) : CONFIG.ROUTES.LOGIN);
   }, [router]);
   return null;
 }
